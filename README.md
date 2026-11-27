@@ -48,3 +48,22 @@ gcloud run deploy cosign-ci-zooma --region=us-central1 --image=us-central1-docke
 which emails the repo's watchers. The endpoint needs no key, but inside a 10 minute cooldown it returns the
 latest run instead of starting a new one, so it can't be used to run up cost. Viewing the boards needs the
 access key.
+
+## Phases
+
+- **v0 (live):** 13 public Cosign pages, checked every 6 hours. Catches 404s, "Page not found" pages,
+  navigation errors and missing text, and flags visual changes over 1%. Broken pages are retried once before alerting.
+- **v1 (live):** add and remove pages from the Pages screen, before/after/diff on changed screenshots,
+  "use as baseline", flows with clicks, and checking another deploy (`base_url` input on the workflow).
+- **v2 (built, off):** set `ANTHROPIC_API_KEY` on the service and every changed screenshot gets a
+  one-line verdict from Claude ("looks fine" / "worth a look" / "looks broken").
+
+Not built on purpose, to keep it simple: signed-in pages (needs a test account and secret storage),
+Slack alerts (GitHub's failure email covers v0), per-branch boards.
+
+## Cost
+
+Each run is about 35 seconds on one Cloud Run instance (2 vCPU, 2 GiB). Four runs a day is about
+4,500 vCPU-seconds a month, inside Cloud Run's free tier. Screenshots are deduplicated by hash, so
+storage grows only when pages change (about 2 MB per full set). The container image is about $0.10 a
+month in Artifact Registry. With the AI judge on, each changed page costs roughly one or two cents.
