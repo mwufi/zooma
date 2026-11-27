@@ -1,0 +1,38 @@
+# Runs Zooma's checks every 6 hours and on demand. The job fails when a page is
+# broken, so GitHub's "workflow failed" email is the alert.
+name: zooma checks
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Check a different deploy (for example a preview URL)"
+        required: false
+env:
+  ZOOMA_URL: https://cosign-ci-zooma-909903246042.us-central1.run.app
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run checks
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          url="$ZOOMA_URL/api/run?trigger=${{ github.event_name == 'schedule' && 'schedule' || 'github' }}"
+          if [ -n "$BASE_URL" ]; then url="$url&base_url=$(jq -rn --arg u "$BASE_URL" '$u|@uri')"; fi
+          body=$(curl -sS --fail-with-body --max-time 600 -X POST "$url")
+          echo "$body"
+          id=$(echo "$body" | jq -r .id)
+          status=$(echo "$body" | jq -r .status)
+          {
+            echo "### Zooma: $status"
+            echo "$body" | jq -r '.counts | to_entries | map("\(.value) \(.key)") | join(" · ")'
+            echo
+            echo "[Open run]($ZOOMA_URL/runs/$id)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" = "broken" ]; then
+            echo "::error::Zooma found broken pages: $ZOOMA_URL/runs/$id"
+            exit 1
+          fi

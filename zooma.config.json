@@ -1,0 +1,44 @@
+{
+  "app": { "name": "Cosign", "baseUrl": "https://cosign.co" },
+  "viewport": { "width": 1440, "height": 900 },
+  "changeThreshold": 0.01,
+  "boards": [
+    {
+      "id": "core",
+      "name": "Core pages",
+      "flows": [
+        { "id": "landing", "name": "Landing", "steps": [{ "name": "Home", "path": "/" }] },
+        { "id": "discover", "name": "Discover", "steps": [{ "name": "Discover", "path": "/explore/discover" }] },
+        { "id": "search", "name": "Search", "steps": [{ "name": "Search", "path": "/search" }] },
+        { "id": "ask", "name": "Ask Cosign", "steps": [{ "name": "Ask", "path": "/ask" }] }
+      ]
+    },
+    {
+      "id": "profiles",
+      "name": "Profiles",
+      "flows": [
+        { "id": "person", "name": "Person profile", "steps": [{ "name": "Dhruv", "path": "/dhruv" }] },
+        { "id": "person-famous", "name": "Well-known person", "steps": [{ "name": "Greg Brockman", "path": "/gregbrockman" }] },
+        { "id": "company", "name": "Company page", "steps": [{ "name": "OpenAI", "path": "/openai" }] }
+      ]
+    },
+    {
+      "id": "jobs-lists",
+      "name": "Jobs and lists",
+      "flows": [
+        { "id": "jobs", "name": "Jobs", "steps": [{ "name": "Jobs", "path": "/jobs" }] },
+        { "id": "lists", "name": "Lists", "steps": [{ "name": "Lists", "path": "/lists" }] },
+        { "id": "awards", "name": "Awards", "steps": [{ "name": "Awards", "path": "/awards" }] }
+      ]
+    },
+    {
+      "id": "info",
+      "name": "Info pages",
+      "flows": [
+        { "id": "about", "name": "About", "steps": [{ "name": "About", "path": "/about" }] },
+        { "id": "faq", "name": "FAQ", "steps": [{ "name": "FAQ", "path": "/faq" }] },
+        { "id": "docs", "name": "Docs", "steps": [{ "name": "Docs", "path": "/docs" }] }
+      ]
+    }
+  ]
+}
