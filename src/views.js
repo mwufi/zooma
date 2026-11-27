@@ -63,6 +63,12 @@ h2{font:650 19px/1.3 "Plus Jakarta Sans",system-ui,sans-serif;letter-spacing:-.0
 .banner{border-radius:14px;padding:14px 18px;margin:0 0 28px;background:var(--fill)}
 .banner.broken{background:#FDECEC;color:#B42318}
 form.inline{display:inline}
+.addform{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;margin:28px 0 8px}
+.addform input.key{width:100%}
+.pagerow{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 14px;border-radius:12px}
+.pagerow:hover{background:var(--fill)}
+.btn.small{padding:7px 12px;font-size:13px}
+@media (max-width:760px){.addform{grid-template-columns:1fr}}
 input.key{border:0;background:var(--fill);border-radius:12px;padding:12px 14px;font:inherit;width:280px}
 @media (max-width:760px){.wrap{padding:24px 16px 64px}.step{grid-template-columns:1fr}.list a{grid-template-columns:1fr auto}.list .when{display:none}.stats{gap:24px}}
 `;
@@ -106,9 +112,10 @@ function runButton({ busy, label = "Run checks now" }) {
 }
 
 // Why a step needs attention, in a few words.
-function why(step) {
+function why(step, flow) {
+  if (flow?.recovered && step.status !== "broken") return `Flaky: passed on retry (${flow.recovered})`;
   if (step.status === "broken") return step.problems[0] ?? "Broken";
-  if (step.status === "changed") return `${pct(step.diffRatio)} of pixels changed`;
+  if (step.status === "changed") return step.ai?.summary || `${pct(step.diffRatio)} of pixels changed`;
   if (step.status === "new") return "First screenshot, now the baseline";
   return step.loadMs != null ? `${(step.loadMs / 1000).toFixed(1)} s` : "";
 }
@@ -121,7 +128,7 @@ function flowCard(run, flow, inRun = false) {
   return `<a class="card ${flow.status}" href="${href}"${inRun ? ` id="${esc(flow.id)}"` : ""}>
 <div class="thumb" style="background-image:url('${shotUrl(step?.shot)}')"></div>
 <div class="meta"><span class="name">${esc(flow.name)}</span>${chip(flow.status, label)}</div>
-<div class="why">${esc(why(step))}</div></a>`;
+<div class="why">${esc(why(step, flow))}</div></a>`;
 }
 
 export function homePage({ latest, history, busy, app }) {
@@ -142,7 +149,7 @@ export function homePage({ latest, history, busy, app }) {
     .join("");
   return layout({
     title: "Home",
-    nav: runButton({ busy }),
+    nav: `<a class="btn" href="/pages">Pages</a>${runButton({ busy })}`,
     body: `${banner}<h1>${esc(app.name)}</h1>
 <p class="sub">${esc(latest.baseUrl)} · last checked ${ago(latest.finishedAt)} · <a href="/runs/${latest.id}"><u>run details</u></a></p>
 <div class="stats">
@@ -184,12 +191,14 @@ function stepBlock(run, flow, step, accepted) {
   ]
     .map((n) => `<div class="note">${esc(n)}</div>`)
     .join("");
+  const AI = { looks_fine: "Claude: looks fine", needs_a_look: "Claude: worth a look", looks_broken: "Claude: looks broken" };
+  const ai = step.ai && step.ai.verdict !== "error" ? `<div class="note"><b>${esc(AI[step.ai.verdict] ?? "Claude")}.</b> ${esc(step.ai.summary)}</div>` : "";
   const canAccept = step.status === "changed" && !accepted;
   return `<div class="step ${step.status}" id="${esc(flow.id)}${step.index ? "-" + step.index : ""}">
 <div class="shot">${tabs}${step.shot ? `<img loading="lazy" src="${shotUrl(step.shot)}" alt="">` : `<div class="thumb"></div>`}</div>
 <div class="facts"><div class="row" style="justify-content:space-between"><h3>${esc(flow.name)}${flow.steps.length > 1 ? ` · ${esc(step.name)}` : ""}</h3>${chip(step.status, step.status === "changed" ? pct(step.diffRatio) : undefined)}</div>
 <div class="path">${esc(step.finalUrl ?? step.path ?? "")}</div>
-${problems}
+${problems}${ai}
 <dl>${step.httpStatus != null ? `<dt>HTTP</dt><dd>${step.httpStatus}</dd>` : ""}<dt>Load</dt><dd>${step.loadMs != null ? (step.loadMs / 1000).toFixed(1) + " s" : "–"}</dd><dt>Title</dt><dd>${esc(step.title || "–")}</dd></dl>
 ${notes}
 ${canAccept ? `<form method="post" action="/runs/${run.id}/accept"><input type="hidden" name="flow" value="${esc(flow.id)}"><input type="hidden" name="index" value="${step.index}"><button class="btn" data-busy="Saving…">Looks right, use as baseline</button></form>` : ""}
@@ -226,4 +235,31 @@ ${error ? `<p class="problem" style="display:inline-block;margin-top:16px">That 
 
 export function messagePage({ title, text }) {
   return layout({ title, body: `<h1>${esc(title)}</h1><p class="sub">${esc(text)}</p><p style="margin-top:24px"><a class="btn" href="/">Back</a></p>` });
+}
+
+export function pagesPage({ config, error }) {
+  const boards = config.boards
+    .map(
+      (b) => `<h2>${esc(b.name)}</h2><div class="list">${b.flows
+        .map(
+          (f) => `<div class="pagerow"><span><b>${esc(f.name)}</b> <span class="sub">${esc(f.steps.map((s) => s.path ?? `click “${s.click}”`).join(" → "))}</span></span>
+<form method="post" action="/pages" class="inline"><input type="hidden" name="remove" value="${esc(f.id)}"><button class="btn small" data-busy="Removing…">Remove</button></form></div>`,
+        )
+        .join("")}</div>`,
+    )
+    .join("");
+  return layout({
+    title: "Pages",
+    nav: `<a class="btn" href="/">Boards</a>`,
+    body: `<h1>Pages to watch</h1><p class="sub">Zooma opens each one on ${esc(config.app.baseUrl)}, checks it loads, and compares the screenshot to the last accepted one.</p>
+<form method="post" action="/pages" class="addform">
+<input class="key" name="name" placeholder="Name, e.g. Pricing" required>
+<input class="key" name="path" placeholder="Path or URL, e.g. /pricing" required>
+<input class="key" name="board" placeholder="Board (optional)" list="boards">
+<input class="key" name="expectText" placeholder="Text that must show (optional)">
+<datalist id="boards">${config.boards.map((b) => `<option value="${esc(b.name)}">`).join("")}</datalist>
+<button class="btn primary" data-busy="Adding…">Add page</button></form>
+${error ? `<p class="problem" style="display:inline-block">${esc(error)}</p>` : ""}
+${boards}`,
+  });
 }

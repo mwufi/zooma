@@ -62,3 +62,19 @@ test("key gate, run via api with cooldown, pages render, accept baseline", async
   assert.equal(shot.headers.get("content-type"), "image/png");
   assert.equal((await app.request(`/shots/${look.steps[0].shot}.png`)).status, 302, "shots need the key too");
 });
+
+test("pages can be added and removed in the app", async () => {
+  const app = createApp({ config, store, key: undefined, runner: async () => ({ id: "x", status: "passed", counts: {} }) });
+  const post = (fields) => app.request("/pages", { method: "POST", body: new URLSearchParams(fields) });
+  await post({ name: "Pricing page", path: "https://example.com/pricing?x=1", board: "Money" });
+  await post({ name: "Pricing page", path: "/pricing2", board: "money" });
+  let saved = await getJson(store, "config.json");
+  const money = saved.boards.find((b) => b.name === "Money");
+  assert.deepEqual(money.flows.map((f) => [f.id, f.steps[0].path]), [["pricing-page", "/pricing?x=1"], ["pricing-page-2", "/pricing2"]]);
+  assert.match((await post({ name: "", path: "nope" })).headers.get("location"), /error/);
+  await post({ remove: "pricing-page" });
+  await post({ remove: "pricing-page-2" });
+  saved = await getJson(store, "config.json");
+  assert.equal(saved.boards.find((b) => b.name === "Money"), undefined);
+  assert.match(await (await app.request("/pages")).text(), /Pages to watch/);
+});

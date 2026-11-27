@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import { diffPng } from "./diff.js";
+import { judgeChange, judgeEnabled } from "./judge.js";
 import { getJson, putJson } from "./storage.js";
 
 const NAV_TIMEOUT = 30_000;
@@ -37,7 +38,12 @@ export async function runAll({ config, store, trigger = "manual", baseUrl, onlyF
   const results = new Map();
   try {
     await pool(jobs, PARALLEL_FLOWS, async ({ board, flow }) => {
-      const result = await runFlow({ browser, config, store, flow, target, runId });
+      let result = await runFlow({ browser, config, store, flow, target, runId });
+      // One retry before calling a page broken, so a network blip doesn't page anyone.
+      if (result.status === "broken") {
+        const retry = await runFlow({ browser, config, store, flow, target, runId });
+        if (retry.status !== "broken") result = { ...retry, recovered: result.steps.flatMap((s) => s.problems)[0] ?? "broken" };
+      }
       log(`${result.status.padEnd(7)} ${flow.id}`);
       results.set(flow.id, { ...result, boardId: board.id });
     });
@@ -150,7 +156,7 @@ async function runStep({ page, step, index, flow, target, config, store, runId, 
     const png = await page.screenshot({ type: "png", fullPage: false, mask: masks, maskColor: "#EBEBE9", timeout: 15_000 });
     out.shot = await saveShot(store, png);
     if (!out.problems.length) {
-      Object.assign(out, await compareToBaseline({ store, flowId: flow.id, index, png, hash: out.shot, runId, threshold: step.changeThreshold ?? config.changeThreshold }));
+      Object.assign(out, await compareToBaseline({ store, flowId: flow.id, pageName: flow.name, path: step.path ?? out.finalUrl, index, png, hash: out.shot, runId, threshold: step.changeThreshold ?? config.changeThreshold }));
     }
   } catch (err) {
     out.problems.push(`Screenshot failed: ${shortError(err)}`);
@@ -165,7 +171,7 @@ async function clickTarget(page, target) {
   await locator.first().click({ timeout: 10_000 });
 }
 
-export async function compareToBaseline({ store, flowId, index, png, hash, runId, threshold }) {
+export async function compareToBaseline({ store, flowId, pageName = flowId, path = "", index, png, hash, runId, threshold }) {
   const key = baselineKey(flowId, index);
   const baseline = await getJson(store, key);
   if (!baseline) {
@@ -176,9 +182,15 @@ export async function compareToBaseline({ store, flowId, index, png, hash, runId
   const before = await store.get(`shots/${baseline.hash}.png`);
   if (!before) return { status: "passed", baseline: baseline.hash, diffRatio: 0 };
   const { ratio, png: diff } = diffPng(before, png);
-  const diffHash = ratio > threshold ? await saveShot(store, diff) : null;
+  const changed = ratio > threshold;
+  const diffHash = changed ? await saveShot(store, diff) : null;
+  let ai = null;
+  if (changed && judgeEnabled()) {
+    ai = await judgeChange({ pageName, path, before, after: png }).catch((e) => ({ verdict: "error", summary: shortError(e) }));
+  }
   return {
-    status: ratio > threshold ? "changed" : "passed",
+    ai,
+    status: changed ? "changed" : "passed",
     baseline: baseline.hash,
     diffRatio: Math.round(ratio * 10000) / 10000,
     diffShot: diffHash,

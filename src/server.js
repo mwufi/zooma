@@ -14,18 +14,24 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { loadConfig } from "./config.js";
+import { loadConfig, normalizeConfig } from "./config.js";
 import { baselineKey, runAll } from "./runner.js";
 import { createStore, getJson, putJson } from "./storage.js";
-import { homePage, loginPage, messagePage, runPage } from "./views.js";
+import { homePage, loginPage, messagePage, pagesPage, runPage } from "./views.js";
 
-export function createApp({ config = loadConfig(), store = createStore(), key = process.env.ZOOMA_KEY, cooldownMs = 10 * 60_000, runner = runAll } = {}) {
+export function createApp({ config: fileConfig = loadConfig(), store = createStore(), key = process.env.ZOOMA_KEY, cooldownMs = 10 * 60_000, runner = runAll } = {}) {
   const app = new Hono();
   const keyHash = key ? sha(key) : null;
   let running = null; // one run at a time per instance (Cloud Run max-instances=1)
 
+  // Pages edited in the app live in the bucket (config.json) and win over the repo file.
+  const currentConfig = async () => {
+    const saved = await getJson(store, "config.json");
+    return saved ? normalizeConfig(saved) : fileConfig;
+  };
+
   const startRun = (trigger, baseUrl) => {
-    running ??= runner({ config, store, trigger, baseUrl, log: (l) => console.log(l) }).finally(() => {
+    running ??= currentConfig().then((config) => runner({ config, store, trigger, baseUrl, log: (l) => console.log(l) })).finally(() => {
       running = null;
     });
     return running;
@@ -60,7 +66,7 @@ export function createApp({ config = loadConfig(), store = createStore(), key = 
   app.get("/", async (c) => {
     const history = await getJson(store, "runs/index.json", []);
     const latest = history[0] ? await getJson(store, `runs/${history[0].id}/run.json`) : null;
-    return c.html(homePage({ latest, history, busy: Boolean(running), app: config.app }));
+    return c.html(homePage({ latest, history, busy: Boolean(running), app: (await currentConfig()).app }));
   });
 
   app.get("/runs/:id", async (c) => {
@@ -90,6 +96,33 @@ export function createApp({ config = loadConfig(), store = createStore(), key = 
     return c.redirect(`/runs/${id}#${flow.id}`);
   });
 
+  app.get("/pages", async (c) => c.html(pagesPage({ config: await currentConfig(), error: c.req.query("error") })));
+
+  app.post("/pages", async (c) => {
+    const form = await c.req.parseBody();
+    const config = structuredClone(await currentConfig());
+    if (form.remove) {
+      for (const b of config.boards) b.flows = b.flows.filter((f) => f.id !== form.remove);
+      config.boards = config.boards.filter((b) => b.flows.length);
+    } else {
+      const name = String(form.name ?? "").trim();
+      let path = String(form.path ?? "").trim();
+      try {
+        if (/^https?:/i.test(path)) path = new URL(path).pathname + new URL(path).search;
+      } catch {}
+      if (!name || !path.startsWith("/")) return c.redirect("/pages?error=" + encodeURIComponent("Give the page a name and a path like /jobs."));
+      const boardName = String(form.board ?? "").trim() || "Other";
+      let board = config.boards.find((b) => b.name.toLowerCase() === boardName.toLowerCase());
+      if (!board) config.boards.push((board = { id: uniqueId(slug(boardName), new Set(config.boards.map((b) => b.id))), name: boardName, flows: [] }));
+      const ids = new Set(config.boards.flatMap((b) => b.flows.map((f) => f.id)));
+      const step = { name: "Open", path };
+      if (String(form.expectText ?? "").trim()) step.expectText = String(form.expectText).trim();
+      board.flows.push({ id: uniqueId(slug(name), ids), name, steps: [step] });
+    }
+    await putJson(store, "config.json", normalizeConfig(config));
+    return c.redirect("/pages");
+  });
+
   app.get("/shots/:file", async (c) => {
     const m = /^([0-9a-f]{32})\.png$/.exec(c.req.param("file"));
     if (!m) return c.notFound();
@@ -101,6 +134,12 @@ export function createApp({ config = loadConfig(), store = createStore(), key = 
   return app;
 }
 
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "page";
+function uniqueId(base, taken) {
+  let id = base;
+  for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
+  return id;
+}
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 function safeEqual(a, b) {
   const x = Buffer.from(a);
