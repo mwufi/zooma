@@ -34,32 +34,36 @@ or a subset. It exits 1 when anything is broken.
 
 ## Deploy (Google Cloud)
 
-One Cloud Run service with no minimum instances, so it costs nothing while idle.
+Zooma is an internal service. It runs on Cloud Run behind IAP, so only signed-in a16z Google accounts can
+open it, and it has no public endpoint.
+
+- **Service:** `cosign-ci-zooma` in us-central1, min 0 instances, max 1, 2 vCPU and 2 GiB, IAP on, no public invoker.
+- **Identity:** it runs as `cosign-ci-zooma-run`, which can read and write the Zooma bucket and nothing else.
+- **Access:** `domain:a16z.com` has `roles/iap.httpsResourceAccessor` on the service.
+- **Schedule:** Cloud Scheduler job `cosign-ci-zooma-check` calls `POST /api/run` every 6 hours with an
+  OIDC token for `cosign-ci-zooma-run`, which is also allowed through IAP.
+- **Alerts:** a broken run logs a structured `ERROR` line. A log-based Cloud Monitoring alert emails the owner.
+
+Ship a new version:
 
 ```sh
-gcloud builds submit --region=us-central1 --tag us-central1-docker.pkg.dev/$PROJECT/cosign-ci/zooma:v0 .
-gcloud run deploy cosign-ci-zooma --region=us-central1 --image=us-central1-docker.pkg.dev/$PROJECT/cosign-ci/zooma:v0 \
-  --memory=2Gi --cpu=2 --concurrency=4 --min-instances=0 --max-instances=1 --timeout=900 \
-  --service-account=ci-runner@$PROJECT.iam.gserviceaccount.com \
-  --set-env-vars=ZOOMA_BUCKET=cosign-ci-zooma-$PROJECT,ZOOMA_KEY=<access key> --allow-unauthenticated
+gcloud builds submit --region=us-central1 --tag us-central1-docker.pkg.dev/$PROJECT/cosign-ci/zooma:<tag> .
+gcloud run deploy cosign-ci-zooma --region=us-central1 --image=us-central1-docker.pkg.dev/$PROJECT/cosign-ci/zooma:<tag>
 ```
 
-`.github/workflows/check.yml` calls `POST /api/run` every 6 hours. A broken page fails the workflow,
-which emails the repo's watchers. The endpoint needs no key, but inside a 10 minute cooldown it returns the
-latest run instead of starting a new one, so it can't be used to run up cost. Viewing the boards needs the
-access key.
+`gcloud run deploy` keeps the existing service account, IAP setting and environment.
 
 ## Phases
 
-- **v0 (live):** 13 public Cosign pages, checked every 6 hours. Catches 404s, "Page not found" pages,
+- **v0 (live):** 13 public Cosign pages, checked every 6 hours by Cloud Scheduler. Catches 404s, "Page not found" pages,
   navigation errors and missing text, and flags visual changes over 1%. Broken pages are retried once before alerting.
 - **v1 (live):** add and remove pages from the Pages screen, before/after/diff on changed screenshots,
-  "use as baseline", flows with clicks, and checking another deploy (`base_url` input on the workflow).
+  "use as baseline", flows with clicks, and checking another deploy (`POST /api/run?base_url=...`).
 - **v2 (built, off):** set `ANTHROPIC_API_KEY` on the service and every changed screenshot gets a
   one-line verdict from Claude ("looks fine" / "worth a look" / "looks broken").
 
 Not built on purpose, to keep it simple: signed-in pages (needs a test account and secret storage),
-Slack alerts (GitHub's failure email covers v0), per-branch boards.
+Slack alerts (the Cloud Monitoring email covers v0), per-branch boards.
 
 ## Cost
 

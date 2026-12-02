@@ -9,7 +9,8 @@
 //                          inside the cooldown it returns the latest run instead.
 //   GET  /shots/:hash.png  screenshots
 //
-// Viewing needs ZOOMA_KEY when it is set (a cookie after /login).
+// In production the service sits behind IAP (a16z Google accounts only), so there is no
+// login here. ZOOMA_KEY adds a simple shared-key gate for other deployments.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -31,7 +32,13 @@ export function createApp({ config: fileConfig = loadConfig(), store = createSto
   };
 
   const startRun = (trigger, baseUrl) => {
-    running ??= currentConfig().then((config) => runner({ config, store, trigger, baseUrl, log: (l) => console.log(l) })).finally(() => {
+    running ??= currentConfig().then((config) => runner({ config, store, trigger, baseUrl, log: (l) => console.log(l) }))
+      .then((run) => {
+        // A structured ERROR line; a Cloud Monitoring log alert turns it into an email.
+        if (run.status === "broken") console.error(JSON.stringify({ severity: "ERROR", message: `zooma: ${run.counts.broken} broken page(s) in run ${run.id}`, zoomaRun: run.id }));
+        return run;
+      })
+      .finally(() => {
       running = null;
     });
     return running;
