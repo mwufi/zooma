@@ -40,8 +40,10 @@ open it, and it has no public endpoint.
 - **Service:** `cosign-ci-zooma` in us-central1, min 0 instances, max 1, 2 vCPU and 2 GiB, IAP on, no public invoker.
 - **Identity:** it runs as `cosign-ci-zooma-run`, which can read and write the Zooma bucket and nothing else.
 - **Access:** `domain:a16z.com` has `roles/iap.httpsResourceAccessor` on the service.
-- **Schedule:** Cloud Scheduler job `cosign-ci-zooma-check` calls `POST /api/run` every 6 hours with an
-  OIDC token for `cosign-ci-zooma-run`, which is also allowed through IAP.
+- **Schedule:** Cloud Scheduler job `cosign-ci-zooma-check` starts the Cloud Run job `cosign-ci-zooma-job`
+  (same image, runs `node src/cli.js run`) every 6 hours through the Cloud Run Admin API, as
+  `cosign-ci-zooma-run`. The job has no URL, so the scheduler never has to get through IAP. (IAP with
+  Google's managed OAuth client doesn't accept service-account tokens.)
 - **Alerts:** a broken run logs a structured `ERROR` line. A log-based Cloud Monitoring alert emails the owner.
 
 Ship a new version:
@@ -51,7 +53,8 @@ gcloud builds submit --region=us-central1 --tag us-central1-docker.pkg.dev/$PROJ
 gcloud run deploy cosign-ci-zooma --region=us-central1 --image=us-central1-docker.pkg.dev/$PROJECT/cosign-ci/zooma:<tag>
 ```
 
-`gcloud run deploy` keeps the existing service account, IAP setting and environment.
+`gcloud run deploy` keeps the existing service account, IAP setting and environment. Update the job too:
+`gcloud run jobs update cosign-ci-zooma-job --region=us-central1 --image=<same image>`.
 
 ## Phases
 

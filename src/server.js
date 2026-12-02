@@ -18,7 +18,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { loadConfig, normalizeConfig } from "./config.js";
 import { baselineKey, runAll } from "./runner.js";
 import { createStore, getJson, putJson } from "./storage.js";
-import { homePage, loginPage, messagePage, pagesPage, runPage } from "./views.js";
+import { boardPage, homePage, loginPage, messagePage, pagesPage, runPage, runsPage } from "./views.js";
 
 export function createApp({ config: fileConfig = loadConfig(), store = createStore(), key = process.env.ZOOMA_KEY, cooldownMs = 10 * 60_000, runner = runAll } = {}) {
   const app = new Hono();
@@ -62,6 +62,30 @@ export function createApp({ config: fileConfig = loadConfig(), store = createSto
     return c.redirect("/");
   });
 
+  // Sidebar data for every signed-in page: boards from the config, statuses from the latest run.
+  const pageData = async (c, active) => {
+    const config = await currentConfig();
+    const history = await getJson(store, "runs/index.json", []);
+    const latest = history[0] ? await getJson(store, `runs/${history[0].id}/run.json`) : null;
+    // Newest result per page, looking back a few runs, so a partial run (one page, another
+    // URL) doesn't blank the rest of a board.
+    const results = new Map();
+    const wanted = config.boards.flatMap((b) => b.flows.map((f) => f.id));
+    for (const r of history.slice(0, 10)) {
+      if (wanted.every((id) => results.has(id))) break;
+      const run = r.id === latest?.id ? latest : await getJson(store, `runs/${r.id}/run.json`);
+      for (const f of run?.boards.flatMap((b) => b.flows) ?? []) if (!results.has(f.id)) results.set(f.id, { ...f, runId: run.id });
+    }
+    const status = new Map([...results].map(([id, f]) => [id, f.status]));
+    const side = {
+      active,
+      app: config.app,
+      user: (c.req.header("x-goog-authenticated-user-email") ?? "").replace(/^accounts\.google\.com:/, ""),
+      boards: config.boards.map((b) => ({ id: b.id, name: b.name, flows: b.flows.map((f) => ({ id: f.id, status: status.get(f.id) })) })),
+    };
+    return { config, history, latest, results, side };
+  };
+
   // Everything below needs the key.
   app.use("*", async (c, next) => {
     if (!keyHash) return next();
@@ -71,18 +95,30 @@ export function createApp({ config: fileConfig = loadConfig(), store = createSto
   });
 
   app.get("/", async (c) => {
-    const history = await getJson(store, "runs/index.json", []);
-    const latest = history[0] ? await getJson(store, `runs/${history[0].id}/run.json`) : null;
-    return c.html(homePage({ latest, history, busy: Boolean(running), app: (await currentConfig()).app }));
+    const { history, latest, side, config } = await pageData(c, "home");
+    return c.html(homePage({ latest, history, busy: Boolean(running), app: config.app, side }));
+  });
+
+  app.get("/runs", async (c) => {
+    const { history, side } = await pageData(c, "runs");
+    return c.html(runsPage({ history, busy: Boolean(running), side }));
+  });
+
+  app.get("/boards/:id", async (c) => {
+    const { config, latest, results, side } = await pageData(c, `board:${c.req.param("id")}`);
+    const board = config.boards.find((b) => b.id === c.req.param("id"));
+    if (!board) return c.html(messagePage({ title: "Board not found", text: "It may have been removed.", side }), 404);
+    return c.html(boardPage({ board, latest, results, busy: Boolean(running), side }));
   });
 
   app.get("/runs/:id", async (c) => {
     const id = c.req.param("id");
     if (!/^[\w-]+$/.test(id)) return c.notFound();
     const run = await getJson(store, `runs/${id}/run.json`);
-    if (!run) return c.html(messagePage({ title: "Run not found", text: "It may have been cleaned up." }), 404);
+    const { side } = await pageData(c, "runs");
+    if (!run) return c.html(messagePage({ title: "Run not found", text: "It may have been cleaned up.", side }), 404);
     const accepted = await getJson(store, `runs/${id}/accepted.json`, []);
-    return c.html(runPage({ run, busy: Boolean(running), acceptedKeys: new Set(accepted) }));
+    return c.html(runPage({ run, busy: Boolean(running), acceptedKeys: new Set(accepted), side }));
   });
 
   app.post("/run", async (c) => {
@@ -103,7 +139,10 @@ export function createApp({ config: fileConfig = loadConfig(), store = createSto
     return c.redirect(`/runs/${id}#${flow.id}`);
   });
 
-  app.get("/pages", async (c) => c.html(pagesPage({ config: await currentConfig(), error: c.req.query("error") })));
+  app.get("/pages", async (c) => {
+    const { config, side } = await pageData(c, "pages");
+    return c.html(pagesPage({ config, error: c.req.query("error"), side }));
+  });
 
   app.post("/pages", async (c) => {
     const form = await c.req.parseBody();

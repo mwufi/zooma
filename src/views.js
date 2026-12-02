@@ -69,18 +69,48 @@ form.inline{display:inline}
 .pagerow:hover{background:var(--fill)}
 .btn.small{padding:7px 12px;font-size:13px}
 @media (max-width:760px){.addform{grid-template-columns:1fr}}
+.shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow:auto;padding:40px 16px 24px;display:flex;flex-direction:column;gap:4px}
+.side .brand{padding:9px 12px 31px;display:block}
+.side a.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;color:var(--muted);font-weight:500}
+.side a.item:hover{background:var(--fill);color:var(--ink)}
+.side a.item.on{background:var(--fill);color:var(--ink);font-weight:600}
+.side .label{font-size:13px;font-weight:600;color:var(--faint);padding:22px 12px 6px;letter-spacing:.02em}
+.side .n{font-size:13px;font-weight:600;color:var(--faint)}
+.side .n.changed{color:#D8501F} .side .n.broken{color:var(--red)}
+.side .foot{margin-top:auto;padding:20px 12px 0;font-size:13px;color:var(--faint);line-height:1.45;word-break:break-word}
+.shell .wrap{margin:0;max-width:1180px}
+.shell header.top .brand{visibility:hidden}
+@media (max-width:900px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;padding:12px 16px}.side .label,.side .foot{display:none}.side .brand{padding:9px 12px 9px 0}.shell header.top .brand{display:none}}
 input.key{border:0;background:var(--fill);border-radius:12px;padding:12px 14px;font:inherit;width:280px}
 @media (max-width:760px){.wrap{padding:24px 16px 64px}.step{grid-template-columns:1fr}.list a{grid-template-columns:1fr auto}.list .when{display:none}.stats{gap:24px}}
 `;
 
-export function layout({ title, body, nav = "" }) {
+// Sidebar: overview, runs, pages, then one row per board with how many pages need a look.
+function sidebar(side) {
+  const item = (href, label, key, extra = "") => `<a class="item${side.active === key ? " on" : ""}" href="${href}"><span>${esc(label)}</span>${extra}</a>`;
+  const count = (b) => {
+    const bad = b.flows.filter((f) => f.status === "broken").length;
+    const changed = b.flows.filter((f) => f.status === "changed").length;
+    if (bad) return `<span class="n broken">${bad} broken</span>`;
+    if (changed) return `<span class="n changed">${changed}</span>`;
+    return `<span class="n">${b.flows.length}</span>`;
+  };
+  return `<aside class="side"><a class="brand" href="/">zooma<span>.</span></a>
+${item("/", "Overview", "home")}${item("/runs", "Runs", "runs")}${item("/pages", "Pages", "pages")}
+${side.boards.length ? `<div class="label">Boards</div>${side.boards.map((b) => item(`/boards/${esc(b.id)}`, b.name, `board:${b.id}`, count(b))).join("")}` : ""}
+<div class="foot">${esc(side.app?.name ?? "")}<br>${esc(side.app?.baseUrl ?? "")}${side.user ? `<br><br>${esc(side.user)}` : ""}</div></aside>`;
+}
+
+export function layout({ title, body, nav = "", side }) {
+  const main = `<div class="wrap">
+<header class="top"><a class="brand" href="/">zooma<span>.</span></a><div class="row">${nav}</div></header>
+${body}
+</div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Zooma</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
-<style>${CSS}</style></head><body><div class="wrap">
-<header class="top"><a class="brand" href="/">zooma<span>.</span></a><div class="row">${nav}</div></header>
-${body}
-</div>
+<style>${CSS}</style></head><body>${side ? `<div class="shell">${sidebar(side)}<main>${main}</main></div>` : main}
 <script>
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-view]");if(!b)return;const step=b.closest(".step");step.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("on",x===b));step.querySelector("img").src=b.dataset.src;});
 document.addEventListener("submit",(e)=>{const b=e.target.querySelector("button[data-busy]");if(b){b.disabled=true;b.textContent=b.dataset.busy;}});
@@ -131,9 +161,10 @@ function flowCard(run, flow, inRun = false) {
 <div class="why">${esc(why(step, flow))}</div></a>`;
 }
 
-export function homePage({ latest, history, busy, app }) {
+export function homePage({ latest, history, busy, app, side }) {
   if (!latest) {
     return layout({
+      side,
       title: "Home",
       body: `<h1>${esc(app.name)}</h1><p class="sub">${esc(app.baseUrl)}</p>
 <div class="empty"><p>No runs yet. The first run takes a screenshot of every page and keeps it as the baseline.</p>${runButton({ busy, label: "Run the first check" })}</div>`,
@@ -144,12 +175,10 @@ export function homePage({ latest, history, busy, app }) {
   const banner = c.broken
     ? `<div class="banner broken"><b>${c.broken} ${c.broken === 1 ? "page is" : "pages are"} broken.</b> Open a card to see the error and screenshot.</div>`
     : "";
-  const boards = latest.boards
-    .map((b) => `<h2>${esc(b.name)}</h2><div class="grid">${b.flows.map((f) => flowCard(latest, f)).join("")}</div>`)
-    .join("");
   return layout({
+    side,
     title: "Home",
-    nav: `<a class="btn" href="/pages">Pages</a>${runButton({ busy })}`,
+    nav: runButton({ busy }),
     body: `${banner}<h1>${esc(app.name)}</h1>
 <p class="sub">${esc(latest.baseUrl)} · last checked ${ago(latest.finishedAt)} · <a href="/runs/${latest.id}"><u>run details</u></a></p>
 <div class="stats">
@@ -158,16 +187,15 @@ export function homePage({ latest, history, busy, app }) {
 <div class="stat"><b>${c.passed + c.new}</b><span>Fine</span></div>
 <div class="stat"><b>${latest.flowCount}</b><span>Pages checked</span></div>
 </div>
-${attention.length ? `<h2>Needs a look</h2><div class="grid">${attention.map((f) => flowCard(latest, f)).join("")}</div>` : ""}
-${boards}
-<h2>Recent runs</h2>${historyList(history)}`,
+${attention.length ? `<h2>Needs a look</h2><div class="grid">${attention.map((f) => flowCard(latest, f)).join("")}</div>` : `<h2>Nothing needs a look</h2><p class="sub">Every page loaded and matches its baseline. Open a board on the left to see the screenshots.</p>`}
+<h2>Recent runs</h2>${historyList(history.slice(0, 5))}<p><a class="btn small" href="/runs">All runs</a></p>`,
   });
 }
 
 export function historyList(history) {
   if (!history.length) return `<p class="sub">No runs yet.</p>`;
   return `<div class="list">${history
-    .slice(0, 30)
+    .slice(0, 100)
     .map(
       (r) => `<a href="/runs/${esc(r.id)}"><span class="when">${esc(new Date(r.startedAt).toISOString().slice(0, 16).replace("T", " "))} UTC</span>
 <span>${esc(summaryLine(r.counts))}<span class="sub"> · ${esc(r.trigger)}${r.baseUrl ? " · " + esc(r.baseUrl) : ""}</span></span>${chip(r.status)}</a>`,
@@ -206,7 +234,7 @@ ${accepted ? `<p class="sub">Accepted as the new baseline.</p>` : ""}
 </div></div>`;
 }
 
-export function runPage({ run, busy, acceptedKeys }) {
+export function runPage({ run, busy, acceptedKeys, side }) {
   const order = { broken: 0, changed: 1, new: 2, passed: 3 };
   const flows = run.boards.flatMap((b) => b.flows).sort((a, b) => order[a.status] - order[b.status]);
   // Steps that need a look get full detail; passing pages collapse into a grid.
@@ -216,8 +244,9 @@ export function runPage({ run, busy, acceptedKeys }) {
     loud.map((f) => f.steps.map((s) => stepBlock(run, f, s, acceptedKeys.has(`${f.id}/${s.index}`))).join("")).join("") +
     (quiet.length ? `<h2>${loud.length ? "Everything else" : "All pages"} · ${quiet.length}</h2><div class="grid">${quiet.map((f) => flowCard(run, f, true)).join("")}</div>` : "");
   return layout({
+    side,
     title: `Run ${run.id}`,
-    nav: `<a class="btn" href="/">All pages</a>${runButton({ busy })}`,
+    nav: runButton({ busy }),
     body: `<h1>${esc(summaryLine(run.counts))}</h1>
 <p class="sub">${esc(run.baseUrl)} · ${esc(new Date(run.startedAt).toISOString().slice(0, 16).replace("T", " "))} UTC · ${esc(run.trigger)} · took ${Math.round((new Date(run.finishedAt) - new Date(run.startedAt)) / 1000)} s</p>
 <div style="height:36px"></div>${body}`,
@@ -233,11 +262,11 @@ ${error ? `<p class="problem" style="display:inline-block;margin-top:16px">That 
   });
 }
 
-export function messagePage({ title, text }) {
-  return layout({ title, body: `<h1>${esc(title)}</h1><p class="sub">${esc(text)}</p><p style="margin-top:24px"><a class="btn" href="/">Back</a></p>` });
+export function messagePage({ title, text, side }) {
+  return layout({ side, title, body: `<h1>${esc(title)}</h1><p class="sub">${esc(text)}</p><p style="margin-top:24px"><a class="btn" href="/">Back</a></p>` });
 }
 
-export function pagesPage({ config, error }) {
+export function pagesPage({ config, error, side }) {
   const boards = config.boards
     .map(
       (b) => `<h2>${esc(b.name)}</h2><div class="list">${b.flows
@@ -249,8 +278,9 @@ export function pagesPage({ config, error }) {
     )
     .join("");
   return layout({
+    side,
     title: "Pages",
-    nav: `<a class="btn" href="/">Boards</a>`,
+    nav: "",
     body: `<h1>Pages to watch</h1><p class="sub">Zooma opens each one on ${esc(config.app.baseUrl)}, checks it loads, and compares the screenshot to the last accepted one.</p>
 <form method="post" action="/pages" class="addform">
 <input class="key" name="name" placeholder="Name, e.g. Pricing" required>
@@ -262,4 +292,26 @@ export function pagesPage({ config, error }) {
 ${error ? `<p class="problem" style="display:inline-block">${esc(error)}</p>` : ""}
 ${boards}`,
   });
+}
+
+export function boardPage({ board, latest, results, busy, side }) {
+  const flows = board.flows.map((f) => ({ cfg: f, res: results.get(f.id) }));
+  const order = { broken: 0, changed: 1, new: 2, passed: 3 };
+  const checked = flows.filter((f) => f.res).sort((a, b) => order[a.res.status] - order[b.res.status]);
+  const unchecked = flows.filter((f) => !f.res);
+  const bad = checked.filter((f) => f.res.status === "broken").length;
+  const changed = checked.filter((f) => f.res.status === "changed").length;
+  const line = [bad && `${bad} broken`, changed && `${changed} changed`, `${checked.length - bad - changed} fine`].filter(Boolean).join(" · ");
+  return layout({
+    side,
+    title: board.name,
+    nav: runButton({ busy }),
+    body: `<h1>${esc(board.name)}</h1><p class="sub">${esc(line)}${latest ? ` · last checked ${ago(latest.finishedAt)}` : ""}</p>
+<div style="height:36px"></div><div class="grid">${checked.map((f) => flowCard({ id: f.res.runId }, f.res)).join("")}
+${unchecked.map((f) => `<div class="card"><div class="thumb"></div><div class="meta"><span class="name">${esc(f.cfg.name)}</span>${chip("new", "Not checked yet")}</div><div class="why">${esc(f.cfg.steps[0]?.path ?? "")}</div></div>`).join("")}</div>`,
+  });
+}
+
+export function runsPage({ history, busy, side }) {
+  return layout({ side, title: "Runs", nav: runButton({ busy }), body: `<h1>Runs</h1><p class="sub">Every check, newest first.</p><div style="height:28px"></div>${historyList(history)}` });
 }
